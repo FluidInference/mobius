@@ -19,6 +19,10 @@ which take four values {-hi, -lo, +lo, +hi} per row (constexpr_lut_to_sparse):
   --mode sparse-g8  8 rows, 6-bit                     ≈ 3.9 bits per weight
 
 hi/lo is not an integer (median 2.1, up to 100x), so no affine (shift-scale) encoding is exact here; the LUT is.
+
+lut3 does not compile for the Neural Engine (ANECCompile fails on 3-bit indices; Core ML then runs every op on the
+CPU). For the ANE use sparse-g8 with --exact-sigmoid, which rewrites silu/sigmoid to their exp definitions
+(exact_sigmoid.py) so the ANE evaluates them exactly instead of with its built-in approximation.
 """
 from __future__ import annotations
 
@@ -41,6 +45,7 @@ from coremltools.converters.mil.mil.passes.graph_pass import AbstractGraphPass  
 from coremltools.converters.mil.mil.passes.helper import block_context_manager  # noqa: E402
 from coremltools.models.utils import _apply_graph_pass  # noqa: E402
 
+from exact_sigmoid import ExactSigmoidPass  # noqa: E402
 from fivevalue_weights import FiveValue, load_fivevalue  # noqa: E402
 
 MODES = {"lut3": (1, 3), "lut4": (2, 4), "lut6": (8, 6)}  # mode -> (rows per group, nbits)
@@ -188,6 +193,8 @@ def main() -> None:
     ap.add_argument("--fp16", type=Path, default=None, help="fp16 encoder mlpackage (default <work>/encoder_fp16_phonon25.mlpackage)")
     ap.add_argument("--mode", default="lut3", choices=sorted(MODES) + sorted(SPARSE_MODES))
     ap.add_argument("--out-name", default=None, help="default Encoder_<mode>")
+    ap.add_argument("--exact-sigmoid", action="store_true",
+                    help="rewrite silu/sigmoid to exp form (needed for transcripts identical to GPU on the ANE)")
     args = ap.parse_args()
     fp16_path = args.fp16 or (args.work / "encoder_fp16_phonon25.mlpackage")
     out_name = args.out_name or f"Encoder_{args.mode}"
@@ -209,10 +216,16 @@ def main() -> None:
         print("NOT FOUND in program:", sorted(missing)[:10], "...", len(missing))
     if p.mismatched or missing:
         raise SystemExit("five-value pass incomplete")
+    if args.exact_sigmoid:
+        sig = ExactSigmoidPass()
+        out = _apply_graph_pass(out, sig, spec_version=ct._SPECIFICATION_VERSION_IOS_18, skip_model_load=True)
+        print(f"exact sigmoid: rewrote {sig.counts}")
 
     g, nbits = (SPARSE_MODES if args.mode in SPARSE_MODES else MODES)[args.mode]
     kind = "sparse mask + " if args.mode in SPARSE_MODES else ""
-    out.short_description = f"Phonon-2.5 encoder (exact five-value palette, {kind}{nbits}-bit LUT per {g} row(s), 15 s window)"
+    sigmoid = ", exact sigmoid" if args.exact_sigmoid else ""
+    out.short_description = (
+        f"Phonon-2.5 encoder (exact five-value palette, {kind}{nbits}-bit LUT per {g} row(s){sigmoid}, 15 s window)")
     out.author = "Fluid Inference"
     pkg = args.work / "components" / f"{out_name}.mlpackage"
     pkg.parent.mkdir(parents=True, exist_ok=True)

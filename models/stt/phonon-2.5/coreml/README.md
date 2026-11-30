@@ -41,14 +41,15 @@ tar -xf phonon-2.5.bps.tar.zst -C checkpoint
 
 uv run python export_encoder.py --container checkpoint/model.fermion \
   --work build --audio public-16khz-audio.wav
+# Neural Engine encoder: --exact-sigmoid is needed for transcripts identical to the GPU build (see below).
 uv run python fivevalue_encoder.py --container checkpoint/model.fermion \
-  --work build --mode sparse-g8 --out-name Encoder
+  --work build --mode sparse-g8 --exact-sigmoid --out-name Encoder
 uv run python export_decoder_joint.py --container checkpoint/model.fermion --out build/components
 uv run python stage_shared.py checkpoint/config.json build/components
 # Optional smaller GPU file, named separately; stage it as Encoder.mlmodelc in its own model directory.
 uv run python fivevalue_encoder.py --container checkpoint/model.fermion \
   --work build --mode lut3 --out-name EncoderGPU
-uv run python -m unittest discover -s . -p test_weights.py -v
+uv run python -m unittest discover -s . -p "test_*.py" -v
 ```
 
 The checkpoint already contains the architecture configuration and all weights.
@@ -92,23 +93,68 @@ encoder), so an app needs an explicit preparation phase.
 - The GPU encoder passes the strict single-window numerical check. Its actual
   transcripts still differ in some cases from full-context NeMo. The relative
   contributions of fp16/runtime and window/decode differences are not isolated.
-- The Neural Engine **fails the retained** cosine >0.999 / NRMSE <0.05 gate.
-  Its sample transcript WER is close to fp32, but the threshold was not relaxed.
-  More corpus/device evidence is needed before treating ANE as validated for a
-  default app model. All models were tested only on this M5/macOS 26.6.2 host.
+- The sparse encoder with the built-in silu/sigmoid **fails the retained** cosine
+  >0.999 / NRMSE <0.05 gate on the Neural Engine. With `--exact-sigmoid` it passes
+  (NRMSE 0.0020); see [Exact sigmoid on the Neural Engine](#exact-sigmoid-on-the-neural-engine).
 - The 25-language model was exercised in four languages. The English-only 2.5
   checkpoint, the remaining languages, other chips and first-use experience in a
   signed app have not been validated here.
 - The tested GPU component set is hosted at
   [Muesli-HQ/phonon-2.5-coreml](https://huggingface.co/Muesli-HQ/phonon-2.5-coreml/tree/a042ef89966d289df295709b58ffdabb50bd2510)
   (revision `a042ef89966d289df295709b58ffdabb50bd2510`), with source notices,
-  CC-BY-4.0 terms and per-file SHA256 checksums. The sparse ANE encoder is not
-  published there. This is still a draft conversion contribution; no upstream
-  FluidAudio registry entry is included.
+  CC-BY-4.0 terms and per-file SHA256 checksums. The Neural Engine component set
+  (`sparse-g8 --exact-sigmoid`, otherwise the same files) is hosted at
+  [ferdinandl007/phonon-2.5-ane-coreml](https://huggingface.co/ferdinandl007/phonon-2.5-ane-coreml/tree/a3de99843d5a0c69ea83ba83aa2ff60f28783da8)
+  (revision `a3de99843d5a0c69ea83ba83aa2ff60f28783da8`), with the same notices and checksums.
 - Automatic language detection only was tested. Explicit language hints/top-K
   filtering remain untested. A random joint trace-input comparison matched top-1
   blank but reported max top-K logit difference 1.0777; this has not yet been
   aligned by token or investigated. Full joint numerical parity is not claimed.
+
+### Exact sigmoid on the Neural Engine
+
+Measured on an Apple M3 Max, macOS 26.6.2, FluidAudio 0.18.4, same 83 public clips and the
+same 15-second encoder reference (`encoder_ref_phonon25.npz`).
+
+**Why lut3 cannot be the ANE encoder.** The ANE compiler rejects the 3-bit palette indices
+(`ANECCompile() FAILED`) and Core ML runs all 1,382 encoder ops on the CPU. lut4, lut6 and
+sparse-g8 compile (1,376 of 1,385 ops on the ANE). All three give bit-identical ANE outputs, so
+the layout is not the source of the drift.
+
+**Where the drift comes from.** Comparing the 120 layer-norm outputs against fp32 NeMo, the ANE
+error grows inside the feed-forward blocks, not attention or convolution. In one feed-forward
+block with the exact fp32 input, each op alone matches the GPU on the ANE (linear 0.00020,
+silu 0.00021, integer matmul exact), and splitting the 4,096-term sum or rescaling by powers of
+two changes nothing. The block drifts only once silu runs on the ANE inside the graph: the ANE
+evaluates `silu` and `sigmoid` with a coarse built-in approximation, while its `exp` and division
+are precise. Rewriting both to their definitions fixes it:
+
+| Feed-forward block, layer 1 (NRMSE vs fp64) | GPU | ANE |
+|---|---:|---:|
+| built-in `silu` | 0.00021 | 0.00752 |
+| `0.5 + 0.5 * tanh(x / 2)` | 0.00021 | 0.00435 |
+| `x / (1 + exp(-x))` (`--exact-sigmoid`) | 0.00021 | **0.00065** |
+
+`--exact-sigmoid` rewrites all 72 `silu` and 24 `sigmoid` ops (`exact_sigmoid.py`). Weights are
+untouched: `weights/weight.bin` is byte-identical with and without it.
+
+| Encoder | Device | Cosine vs fp32 | NRMSE vs fp32 | Encoder, 15 s window | Transcripts identical to the GPU build |
+|---|---|---:|---:|---:|---:|
+| Dense 3-bit (published) | GPU | 0.999997 | 0.0012 | 37 ms | — |
+| sparse-g8, built-in sigmoid | ANE | 0.999546 | 0.0314 | 22 ms | 77/83 |
+| **sparse-g8 `--exact-sigmoid`** | **ANE** | **0.999996** | **0.0020** | 29 ms | **83/83** |
+| sparse-g8 `--exact-sigmoid` | GPU | 0.999996 | 0.0022 | 50 ms | — |
+| sparse-g8 `--exact-sigmoid` | CPU | 0.999940 | 0.0107 | 734 ms | — |
+
+Transcripts were compared word for word with the published GPU build's own output, not with
+the fp32 references; three passes each gave the same text. WER against the references
+(normalized): GPU build 6.18 %, ANE build 5.93 %.
+
+End to end through `AsrManager` (encoder, decoder and joint, idle power subtracted, IOReport
+energy counters): about **2.6–3.0 J per minute of audio** on the ANE against 18–23 J for the
+GPU build, at 124–126× realtime (GPU build 111–119×). One host and 83 clips: indicative, not a
+benchmark. The sparse encoder is slower than lut3 off the ANE (GPU 50 ms vs 37 ms, CPU 734 ms
+vs 94 ms per window), so CPU-only configurations pay for it.
 
 ## Independent reference
 
@@ -159,9 +205,9 @@ sequentially using the same scratch path. Keep artifacts and fixture inputs fixe
 
 ### Feedback requested before leaving draft
 
-- Is this encoder activation drift expected for the sparse five-value ANE layout,
-  and is there an established tensor/decoder validation protocol for it?
-- Should we investigate a different ANE conversion layout or restrict an initial
-  contribution to the validated GPU encoder path?
+- ~~Is this encoder activation drift expected for the sparse five-value ANE layout?~~
+  It comes from the ANE's built-in silu/sigmoid, not the layout; `--exact-sigmoid` removes it.
+- ~~Should we investigate a different ANE conversion layout?~~ Not needed; see
+  [Exact sigmoid on the Neural Engine](#exact-sigmoid-on-the-neural-engine).
 - What corpus/device coverage and artifact hosting do maintainers require before
   a follow-up FluidAudio registry PR?
