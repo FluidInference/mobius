@@ -1,0 +1,6 @@
+upstream/
+rust/
+build/
+audio*/
+.venv/
+__pycache__/
