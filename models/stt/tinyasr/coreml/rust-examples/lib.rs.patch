@@ -1,0 +1,26 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 1928d30..97edecc 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -47,7 +47,7 @@ mod context;
+ mod fbank;
+ mod kernels;
+ pub mod lid;
+-mod model;
++pub mod model; // exposed locally for the parity dump
+ #[cfg(feature = "c-api")]
+ mod ffi;
+ mod file;
+@@ -306,3 +306,12 @@ mod tests {
+         }
+     }
+ }
++
++/// Local parity hooks: tinypar's probabilities for `sents`, and `text` as `finish` would lay it out.
++pub fn para_probs(model: &[u8], sents: &[&str], lang: &str) -> Vec<[f32; 3]> {
++    tinypar::TinyPar::from_bytes(model).unwrap().predict_probs(sents, &vec![None; sents.len()], lang)
++}
++pub fn para_format(model: &[u8], text: &str, lang: &str) -> Vec<Word> {
++    let ws = text.split_whitespace().map(|w| Word { text: w.into(), start: 0.0, end: 0.0, join: false }).collect();
++    tinypar::TinyPar::from_bytes(model).unwrap().format_all(vec![ws], lang)
++}

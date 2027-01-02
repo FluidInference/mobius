@@ -214,7 +214,7 @@ class Stack(nn.Module):
 class AneEncoder(nn.Module):
     """features (1, 1, T, 80), mask (1, 1, 1, S) with 1 = real frame (a multiple of 8 of them), language int32 (1,) -> (1, 512, 1, S / 2)."""
 
-    def __init__(self, ref, frames, pos_mode="const"):
+    def __init__(self, ref, frames, pos_mode="const", languages=5):
         super().__init__()
         s = (frames - 7) // 2
         assert s % 8 == 0, s
@@ -226,7 +226,7 @@ class AneEncoder(nn.Module):
         self.out.weight.data = e.out.weight.data.reshape(self.dims[0], 128, 1, 19).clone()
         self.out.bias.data = e.out.bias.data.clone()
         self.norm = BiasNorm(e.out_norm)
-        self.register_buffer("lang", ref.lang_embed.weight.data[:5].clone())
+        self.register_buffer("lang", ref.lang_embed.weight.data[:languages].clone())
         self.stacks = nn.ModuleList(
             Stack(m, ds, c, s, pos_mode) for m, ds, c in zip(z.encoders, z.downsampling_factor, self.dims))
         self.down = Downsample(z.downsample_output, max(self.dims))

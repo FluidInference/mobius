@@ -60,15 +60,17 @@ class Pack(AbstractGraphPass):
     def apply(self, prog):
         for f in prog.functions.values(): self._run(f)
 
-if __name__ == "__main__":
+def pack(m, path):
     table = {}
-    for name, (bits, codes, scales, blk) in read_codes(ROOT / "upstream/models/hi-mr-ur.tzf.gz").items():
+    for name, (bits, codes, scales, blk) in read_codes(path).items():
         if not name.startswith(("encoder.", "encoder_embed.")): continue
         w = (codes * np.repeat(scales, blk, 1).astype(np.float32)).astype(np.float16)
         table[w.tobytes()] = (bits, codes, scales, blk)
     p = Pack(table)
-    m = ct.models.MLModel(str(ROOT / "build/encoder-skew-ios18.mlpackage"), skip_model_load=True)
     out = _apply_graph_pass(m, p, skip_model_load=True)
-    out.save(str(ROOT / "build/encoder-skew-int4.mlpackage"))
     print(f"packed int4 {p.done[0]/1e6:.2f}M, int8 {p.done[1]/1e6:.2f}M; left fp16 {sum(math.prod(s) for _, s in p.left)/1e6:.2f}M in {len(p.left)}")
     for n, s in sorted(p.left, key=lambda q: -math.prod(q[1]))[:8]: print("  ", n, s)
+    return out
+
+if __name__ == "__main__":
+    pack(ct.models.MLModel(str(ROOT / "build/encoder-skew-ios18.mlpackage"), skip_model_load=True), ROOT / "upstream/models/hi-mr-ur.tzf.gz").save(str(ROOT / "build/encoder-skew-int4.mlpackage"))

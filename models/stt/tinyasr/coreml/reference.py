@@ -11,8 +11,10 @@ import torch
 from safetensors.torch import load_file
 from torch import nn
 
+import packs
+
 ROOT = Path(__file__).parent
-CKPT = ROOT / "upstream/checkpoints/float32/hi-mr-ur"
+CKPT = packs.CKPT
 
 # Upstream imports k2 and icefall for training only. Only the two forward activations matter here.
 _k2 = types.ModuleType("k2")
@@ -61,17 +63,22 @@ class ReferenceEncoder(nn.Module):
 
 
 def load_state():
-    return load_file(str(CKPT / "model.dequantized.safetensors"))
+    return load_file(str(packs.weights_path()))
 
 
 def load_reference():
-    sd, model = load_state(), ReferenceEncoder().eval()
+    sd = load_state()
+    return reference_from(sd), sd
+
+
+def reference_from(sd):
+    model = ReferenceEncoder().eval()
     own = model.state_dict()
     sub = {k: v for k, v in sd.items() if k.startswith(("encoder.", "encoder_embed.", "lang_embed."))}
     missing, extra = sorted(set(own) - set(sub)), sorted(set(sub) - set(own))
     assert not missing and not extra, (missing[:8], extra[:8])
     model.load_state_dict(sub, strict=True)
-    return model, sd
+    return model
 
 
 def fbank(samples):
@@ -93,11 +100,7 @@ class GreedyTdt:
         self.lstm = nn.LSTM(512, 512, batch_first=True)
         self.lstm.load_state_dict({k[13:]: v for k, v in sd.items() if k.startswith("decoder.lstm.")})
         vocab = sd["joiner.output_linear.weight"].shape[0]
-        own = [set(TEXT.get(f"lang.{i}.own", "")) for i in range(len(LANGS))]
-        self.allowed = []
-        for k in range(len(LANGS)):
-            theirs = set().union(*own) - own[k]
-            self.allowed.append(torch.tensor([not (set(self.tokens[i]) & theirs) for i in range(vocab)]))
+        self.allowed = [torch.tensor(packs.allowed(k, vocab)) for k in range(len(LANGS))]
 
     @torch.no_grad()
     def __call__(self, enc, lang):
