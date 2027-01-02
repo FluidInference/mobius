@@ -1,0 +1,3 @@
+- Model weights and training code: TelegramMessenger/TinyASR, Apache-2.0.
+- Runtime used as reference: github.com/dkaraush/tinyasr, Apache-2.0.
+- `ane_encoder.py` is adapted from `models/tts/zipvoice/coreml/ane/layer.py` in this repository.
