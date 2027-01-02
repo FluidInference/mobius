@@ -6,6 +6,7 @@ dependencies = [
     "coremltools==9.0",
     "kaldi-native-fbank==1.24.0",
     "numpy==2.3.5",
+    "safetensors==0.8.0",
     "scikit-learn==1.5.1",
     "soundfile==0.14.0",
     "torch==2.7.0",

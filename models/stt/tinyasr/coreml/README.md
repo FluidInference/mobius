@@ -16,7 +16,7 @@ and checked:
 |---|---|---|---|
 | encoder_int4 | the published INT4 and INT8 codes and scales, stored exactly (iOS 18) | GPU | 34 to 40 MB |
 | encoder_fp16 | fp16 (iOS 17) | Neural Engine | 116 to 128 MB |
-| decoder, joint | the published INT8 codes and scales, stored exactly; fp32 compute | CPU | 5 to 7 MB |
+| decoder, joint | the published INT8 codes and scales, stored exactly (several small layers of `ko` stay fp32); fp32 compute | CPU | 5 to 7 MB |
 | end_of_turn | fp32, in `en-ru-uk` and `en-es-it-pt` | CPU | under 1 MB |
 
 `hi-mr-ur` on Hugging Face keeps the decoder and joint of the first version of these scripts. `convert_pack.py` also
@@ -27,13 +27,13 @@ stores the vocabulary's unused rows, which can never be written, so its files ar
 Scripts expect, next to them and untracked: `upstream/` (`REVISION` with the revision above, `train/`, and in `models/`
 `silero_vad.onnx`, `tinylid.bin`, `tinypar.tpar`), and `rust/` (github.com/dkaraush/tinyasr at 82df8aaa with
 `rust-examples/lib.rs.patch` applied and `rust-examples/*.rs` copied to `examples/`, built in release mode).
-`extract_fleurs.py` unpacks FLEURS test archives from `fleurs_download/`.
+`extract_fleurs.py LANG` unpacks `fleurs_download/LANG.tar.gz`, with the transcripts in `LANG.tsv`, to `fleurs/`.
 
 ## Steps
 
 1. `./fetch_packs.sh ko` downloads a pack.
 2. `PACK=ko python convert_pack.py encoder fp16`, `... encoder int4` and `... search` write the models and `pack.json`.
-3. `xcrun coremlcompiler compile build/ko/NAME.mlpackage build/ko/models/`
+3. `mkdir -p build/ko/models`, then for each: `xcrun coremlcompiler compile build/ko/NAME.mlpackage build/ko/models/`
 4. `PACK=ko python check_zap.py WAV` compares the PyTorch rewrite with the runtime, and
    `PACK=ko python check_units.py encoder_fp16 CLIP CPU_AND_NE` the Core ML encoder.
    `check_torch.py` does the first for `hi-mr-ur`, on recordings from `fetch_audio.py`.

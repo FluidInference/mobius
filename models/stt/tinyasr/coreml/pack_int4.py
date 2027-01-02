@@ -1,4 +1,4 @@
-"""pack_int4.py: store the shipped INT4/INT8 codes and scales in build/encoder-skew-ios18 -> encoder-skew-int4.
+"""pack_int4.py: store the shipped INT4/INT8 codes and scales in a converted encoder.
 
 Lossless: a weight is replaced only if codes * scales, rounded to fp16, equals the fp16 weight bit for bit.
 """
@@ -71,6 +71,3 @@ def pack(m, path):
     print(f"packed int4 {p.done[0]/1e6:.2f}M, int8 {p.done[1]/1e6:.2f}M; left fp16 {sum(math.prod(s) for _, s in p.left)/1e6:.2f}M in {len(p.left)}")
     for n, s in sorted(p.left, key=lambda q: -math.prod(q[1]))[:8]: print("  ", n, s)
     return out
-
-if __name__ == "__main__":
-    pack(ct.models.MLModel(str(ROOT / "build/encoder-skew-ios18.mlpackage"), skip_model_load=True), ROOT / "upstream/models/hi-mr-ur.tzf.gz").save(str(ROOT / "build/encoder-skew-int4.mlpackage"))

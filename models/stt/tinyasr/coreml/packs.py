@@ -6,7 +6,7 @@ ROOT = Path(__file__).parent
 PACK = os.environ.get("PACK", "hi-mr-ur")
 CKPT = ROOT / "upstream/checkpoints/float32" / PACK
 TZF = ROOT / "upstream/models" / f"{PACK}.tzf"
-BUILD = ROOT / "build" / ("" if PACK == "hi-mr-ur" else PACK)
+BUILD = ROOT / "build" / PACK
 BUILD.mkdir(parents=True, exist_ok=True)
 
 CONFIG = json.loads((CKPT / "config.json").read_text())
